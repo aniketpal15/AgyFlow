@@ -4,6 +4,14 @@ All notable releases of AgyFlow are documented here.
 
 ---
 
+## [v2.0.1] - 2026-12-05
+
+### Fixed
+- **Model Quota Schema Repair (`telemetry.cjs` & `AccountCard.jsx`)**: Fixed `normalizeLegacyQuotas()` emitting `.name` instead of `.model` / `.key` so migrated and standby accounts never render `"No active models available on this account."` and automatically repair existing `accounts.json` entries on load.
+- **Sync, Switch & Refresh Resilience (`oauth.cjs`)**: Guarded `syncActiveIdeAccount()` against overwriting cached/default quotas with empty `[]` responses, added `telemetry.getTokens()` refresh fallback, added Web API `fetchAccountQuotas()` fallback to `switchActiveAccount()`, and skipped local PowerShell/RPC polling for standby accounts in `refreshAll()` (with an `8s` OAuth refresh timeout).
+
+---
+
 ## [v2.0.0] - 2026-12-05
 
 ### Added & Changed

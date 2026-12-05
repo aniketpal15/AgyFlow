@@ -54,7 +54,8 @@ async function refreshGoogleOAuthTokens(refreshToken) {
   const res = await fetch('https://oauth2.googleapis.com/token', {
     method: 'POST',
     headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-    body
+    body,
+    signal: AbortSignal.timeout(8000)
   });
   if (!res.ok) {
     const text = await res.text();
@@ -497,26 +498,28 @@ function fetchAgyLocalQuotas(retries = 3) {
   });
 }
 
-async function fetchAccountQuotas(accessToken, targetEmail = null) {
-  // 1. First priority: Try local Antigravity Language Server RPC ONLY IF it matches targetEmail (or no targetEmail specified)
-  try {
-    const localRpcData = await fetchAgyLocalQuotas();
-    if (localRpcData) {
-      const emailMatches = !targetEmail || (localRpcData.email && targetEmail && localRpcData.email.toLowerCase() === targetEmail.toLowerCase());
-      if (emailMatches) {
-        console.log('[fetchAccountQuotas] Live quotas acquired via local Language Server RPC for:', localRpcData.email);
-        return {
-          quotas: localRpcData.quotas,
-          plan: localRpcData.plan,
-          email: localRpcData.email,
-          projectId: 'aicode-consumers'
-        };
-      } else {
-        console.log(`[fetchAccountQuotas] Local Language Server is serving ${localRpcData.email}, which does not match target ${targetEmail}. Skipping local RPC.`);
+async function fetchAccountQuotas(accessToken, targetEmail = null, { allowLocalRpc = true } = {}) {
+  // 1. First priority: Try local Antigravity Language Server RPC ONLY IF allowed and it matches targetEmail
+  if (allowLocalRpc) {
+    try {
+      const localRpcData = await fetchAgyLocalQuotas(1);
+      if (localRpcData) {
+        const emailMatches = !targetEmail || (localRpcData.email && targetEmail && localRpcData.email.toLowerCase() === targetEmail.toLowerCase());
+        if (emailMatches) {
+          console.log('[fetchAccountQuotas] Live quotas acquired via local Language Server RPC for:', localRpcData.email);
+          return {
+            quotas: localRpcData.quotas,
+            plan: localRpcData.plan,
+            email: localRpcData.email,
+            projectId: 'aicode-consumers'
+          };
+        } else {
+          console.log(`[fetchAccountQuotas] Local Language Server is serving ${localRpcData.email}, which does not match target ${targetEmail}. Skipping local RPC.`);
+        }
       }
+    } catch (rpcErr) {
+      console.warn('[fetchAccountQuotas] Local RPC failed, falling back to Web API:', rpcErr.message);
     }
-  } catch (rpcErr) {
-    console.warn('[fetchAccountQuotas] Local RPC failed, falling back to Web API:', rpcErr.message);
   }
 
   // 2. Fallback: Google Cloud Code web endpoints
@@ -584,34 +587,48 @@ async function syncActiveIdeAccount({ waitForChange = false, requireCredential =
   if (email) {
     // 1. Fetch live quotas for this active account using its live token (with auto-refresh on expiry)
     let liveData = null;
-    let activeToken = token;
-    const refreshToken = cred?.token?.refresh_token || cred?.refresh_token;
+    const existingAcc = accounts.find(a => a.email?.toLowerCase() === email.toLowerCase());
+    const storedTokens = existingAcc ? telemetry.getTokens(existingAcc.id) : null;
+    let activeToken = token || storedTokens?.accessToken || storedTokens?.token?.access_token || null;
+    const refreshToken = cred?.token?.refresh_token || cred?.refresh_token || storedTokens?.refreshToken || storedTokens?.token?.refresh_token || null;
 
     try {
-      liveData = await fetchAccountQuotas(activeToken, email);
+      if (activeToken) {
+        liveData = await fetchAccountQuotas(activeToken, email);
+      } else {
+        liveData = await fetchAgyLocalQuotas(2);
+      }
     } catch (apiErr) {
       console.warn('[syncActiveIdeAccount] Initial quota fetch error:', apiErr.message);
-      if (refreshToken) {
-        try {
-          console.log('[syncActiveIdeAccount] Refreshing OAuth token for:', email);
-          const fresh = await refreshGoogleOAuthTokens(refreshToken);
-          if (fresh.access_token) {
-            activeToken = fresh.access_token;
-            if (cred && cred.token) {
-              cred.token = {
-                ...cred.token,
-                access_token: activeToken,
-                expiry: new Date(Date.now() + (fresh.expires_in || 3599) * 1000).toISOString(),
-                expires_in: fresh.expires_in || 3599
-              };
-              if (fresh.id_token) cred.id_token = fresh.id_token;
-              writeLocalAntigravityCredential(JSON.stringify(cred));
-            }
-            liveData = await fetchAccountQuotas(activeToken, email);
+    }
+
+    if ((!liveData || !Array.isArray(liveData.quotas) || liveData.quotas.length === 0) && refreshToken) {
+      try {
+        console.log('[syncActiveIdeAccount] Refreshing OAuth token for:', email);
+        const fresh = await refreshGoogleOAuthTokens(refreshToken);
+        if (fresh.access_token) {
+          activeToken = fresh.access_token;
+          if (cred && cred.token) {
+            cred.token = {
+              ...cred.token,
+              access_token: activeToken,
+              expiry: new Date(Date.now() + (fresh.expires_in || 3599) * 1000).toISOString(),
+              expires_in: fresh.expires_in || 3599
+            };
+            if (fresh.id_token) cred.id_token = fresh.id_token;
+            writeLocalAntigravityCredential(JSON.stringify(cred));
           }
-        } catch (rfErr) {
-          console.warn('[syncActiveIdeAccount] Token refresh failed:', rfErr.message);
+          if (existingAcc && storedTokens) {
+            telemetry.setTokens(existingAcc.id, {
+              ...storedTokens,
+              accessToken: activeToken,
+              expiryDate: Date.now() + (fresh.expires_in || 3599) * 1000
+            });
+          }
+          liveData = await fetchAccountQuotas(activeToken, email);
         }
+      } catch (rfErr) {
+        console.warn('[syncActiveIdeAccount] Token refresh failed:', rfErr.message);
       }
     }
 
@@ -630,7 +647,7 @@ async function syncActiveIdeAccount({ waitForChange = false, requireCredential =
         plan: liveData?.plan || 'Antigravity Starter',
         isMaster: accounts.length === 0,
         isActiveInIde: true,
-        quotas: liveData?.quotas || [
+        quotas: (Array.isArray(liveData?.quotas) && liveData.quotas.length > 0) ? liveData.quotas : [
           { key: 'gemini-4-hydrogen', model: 'Gemini 4 Hydrogen', remainingPercent: 100, resetTime: null, resetCountdown: 'Ready' }
         ],
         lastRefreshedAt: new Date().toISOString(),
@@ -645,8 +662,12 @@ async function syncActiveIdeAccount({ waitForChange = false, requireCredential =
       if (details?.name) {
         account.name = details.name;
       }
-      if (liveData?.quotas) {
+      if (Array.isArray(liveData?.quotas) && liveData.quotas.length > 0) {
         account.quotas = liveData.quotas;
+      } else if (!Array.isArray(account.quotas) || account.quotas.length === 0) {
+        account.quotas = [
+          { key: 'gemini-4-hydrogen', model: 'Gemini 4 Hydrogen', remainingPercent: 100, resetTime: null, resetCountdown: 'Ready' }
+        ];
       }
       if (liveData?.plan) {
         account.plan = liveData.plan;
@@ -786,22 +807,38 @@ async function switchActiveAccount(accountId) {
   // (injects creds & DB -> notifies IDE via CLI reload)
   await performFullIdeAccountSwitch(target.email, accessToken, refreshToken, idToken, target.avatarUrl || '');
 
-  // 5. Poll for Antigravity IDE language server to come back online with the new account
+  // 5. Poll for Antigravity IDE language server to come back online with the new account, with Web API fallback
+  let gotLiveQuotas = false;
   try {
     console.log('[switchActiveAccount] Waiting for Antigravity IDE language server to come online with:', target.email);
     for (let attempt = 1; attempt <= 12; attempt++) {
       await new Promise(r => setTimeout(r, 600));
       const localData = await fetchAgyLocalQuotas(1);
-      if (localData && localData.email && localData.email.toLowerCase() === target.email.toLowerCase()) {
+      if (localData && localData.email && localData.email.toLowerCase() === target.email.toLowerCase() && Array.isArray(localData.quotas) && localData.quotas.length > 0) {
         target.quotas = localData.quotas;
         target.plan = localData.plan;
         target.lastRefreshedAt = new Date().toISOString();
-        console.log('[switchActiveAccount] Fresh live quotas acquired for:', target.email, JSON.stringify(target.quotas));
+        gotLiveQuotas = true;
+        console.log('[switchActiveAccount] Fresh live quotas acquired via local RPC for:', target.email, JSON.stringify(target.quotas));
         break;
       }
     }
   } catch (liveErr) {
     console.warn('[switchActiveAccount] Post-switch live quota poll notice:', liveErr.message);
+  }
+
+  if (!gotLiveQuotas && accessToken) {
+    try {
+      const webData = await fetchAccountQuotas(accessToken, target.email);
+      if (Array.isArray(webData?.quotas) && webData.quotas.length > 0) {
+        target.quotas = webData.quotas;
+        if (webData.plan) target.plan = webData.plan;
+        target.lastRefreshedAt = new Date().toISOString();
+        console.log('[switchActiveAccount] Fresh live quotas acquired via Web API for:', target.email, JSON.stringify(target.quotas));
+      }
+    } catch (webErr) {
+      console.warn('[switchActiveAccount] Post-switch Web API quota fallback warning:', webErr.message);
+    }
   }
 
   // 6. Update active status in fleet
@@ -835,7 +872,7 @@ async function refreshAll() {
       let liveData = null;
       try {
         if (accessToken) {
-          liveData = await fetchAccountQuotas(accessToken, acc.email);
+          liveData = await fetchAccountQuotas(accessToken, acc.email, { allowLocalRpc: false });
         }
       } catch {}
 
@@ -848,7 +885,7 @@ async function refreshAll() {
             accessToken,
             expiryDate: Date.now() + (fresh.expires_in || 3599) * 1000
           });
-          liveData = await fetchAccountQuotas(accessToken, acc.email);
+          liveData = await fetchAccountQuotas(accessToken, acc.email, { allowLocalRpc: false });
         }
       }
 

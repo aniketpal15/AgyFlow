@@ -20,7 +20,12 @@ export default function AccountCard({ account, index, onDelete, onInspectRpc, on
 
   // Render only the models actually available on this account
   const availableQuotas = Array.isArray(account.quotas)
-    ? account.quotas.filter(q => q && q.model)
+    ? account.quotas
+        .filter(q => q && (q.model || q.name || q.displayName))
+        .map(q => ({
+          ...q,
+          model: q.model || q.name || q.displayName,
+        }))
     : [];
 
   const isClaudeFamily = (name = '') => /(claude|opus|sonnet|gpt|3p)/i.test(name);

@@ -34,19 +34,41 @@ const LEGACY_QUOTA_NAMES = new Set(['Gemini', 'Claude & GPT']);
 function normalizeLegacyQuotas(acc) {
   if (!acc || typeof acc !== 'object') return false;
   const quotas = Array.isArray(acc.quotas) ? acc.quotas : [];
-  const getLabel = (q) => q?.name || q?.model || q?.displayName || q?.modelName || '';
+  const getLabel = (q) => q?.model || q?.name || q?.displayName || q?.modelName || '';
   const isLegacyOnly = quotas.length === 0 || quotas.every(q => LEGACY_QUOTA_NAMES.has(getLabel(q)));
-  if (!isLegacyOnly) return false;
 
-  // ponytail: migrate legacy Gemini / Claude & GPT placeholders to default Gemini 4 Hydrogen
-  const legacyGemini = quotas.find(q => getLabel(q) === 'Gemini');
-  acc.quotas = [{
-    name: 'Gemini 4 Hydrogen',
-    remainingPercent: typeof legacyGemini?.remainingPercent === 'number' ? legacyGemini.remainingPercent : 100,
-    resetTime: legacyGemini?.resetTime ?? null,
-    resetCountdown: legacyGemini?.resetCountdown || 'Ready',
-  }];
-  return true;
+  if (isLegacyOnly) {
+    // ponytail: migrate legacy Gemini / Claude & GPT placeholders to default Gemini 4 Hydrogen
+    const legacyGemini = quotas.find(q => getLabel(q) === 'Gemini');
+    acc.quotas = [{
+      key: 'gemini-4-hydrogen',
+      model: 'Gemini 4 Hydrogen',
+      remainingPercent: typeof legacyGemini?.remainingPercent === 'number' ? legacyGemini.remainingPercent : 100,
+      resetTime: legacyGemini?.resetTime ?? null,
+      resetCountdown: legacyGemini?.resetCountdown || 'Ready',
+    }];
+    return true;
+  }
+
+  // Repair any entries previously migrated with `.name` instead of `.model` / `.key`
+  let repaired = false;
+  for (const q of quotas) {
+    if (!q || typeof q !== 'object') continue;
+    const label = getLabel(q);
+    if (!q.model && label) {
+      q.model = label;
+      repaired = true;
+    }
+    if (!q.key && label) {
+      q.key = label.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+      repaired = true;
+    }
+    if ('name' in q) {
+      delete q.name;
+      repaired = true;
+    }
+  }
+  return repaired;
 }
 
 function normalizeFleet(raw) {

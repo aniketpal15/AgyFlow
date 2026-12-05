@@ -34,7 +34,7 @@ export default function RpcModal({ isOpen, onClose, account }) {
       };
 
   const payload = {
-    daemon_version: "2.0.0-antigravity",
+    daemon_version: "2.0.1-antigravity",
     pool_id: account.id || "antigravity-local-node",
     seat_badge: account.seatBadge || "G1",
     authenticated_identity: account.email,
