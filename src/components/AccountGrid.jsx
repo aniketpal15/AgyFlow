@@ -14,17 +14,18 @@ export default function AccountGrid({
   // 1. Identify the currently active Antigravity IDE account
   const activeAccount = accounts.find(a => a.isActiveInIde || a.status === 'Primary Active') || accounts[0];
 
-  // Helper: compute total quota pool sum (Gemini % + Claude %)
-  const getQuotaSum = (acc) => {
-    const gemini = acc.quotas?.find(q => q.key === 'gemini' || /gemini/i.test(q.model || ''))?.remainingPercent ?? 0;
-    const claude = acc.quotas?.find(q => q.key === 'claude-gpt' || /(claude|gpt|3p)/i.test(q.model || ''))?.remainingPercent ?? 0;
-    return Number(gemini) + Number(claude);
+  // Helper: compute average remaining quota across all available models on this account
+  const getQuotaScore = (acc) => {
+    const list = Array.isArray(acc.quotas) ? acc.quotas.filter(q => q && q.model) : [];
+    if (list.length === 0) return 0;
+    const total = list.reduce((sum, q) => sum + Number(q.remainingPercent ?? 0), 0);
+    return total / list.length;
   };
 
-  // 2. Filter out active account for the linked section, and sort MAX to MIN by quota sum
+  // 2. Filter out active account for the linked section, and sort MAX to MIN by available quota score
   const standbyAccounts = accounts
     .filter(a => a.id !== activeAccount?.id)
-    .sort((a, b) => getQuotaSum(b) - getQuotaSum(a));
+    .sort((a, b) => getQuotaScore(b) - getQuotaScore(a));
 
   return (
     <div className="flex-1 flex flex-col overflow-hidden px-3 sm:px-8 pb-4 sm:pb-6">
@@ -152,7 +153,7 @@ export default function AccountGrid({
                   </span>
                 </div>
                 <p className="text-[11px] text-slate-400 font-medium hidden md:block">
-                  Ranked by combined Gemini + Claude quota pool percentage
+                  Ranked by available model quota pool percentage
                 </p>
               </div>
 

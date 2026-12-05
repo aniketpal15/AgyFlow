@@ -345,6 +345,84 @@ function callAgyRpc(port, csrf, rpcPath) {
   });
 }
 
+const MODEL_DISPLAY_OVERRIDES = [
+  [/^gemini-4-hydrogen/i, 'Gemini 4 Hydrogen'],
+  [/^gemini-4-carbon/i, 'Gemini 4 Carbon'],
+  [/^gemini-4-neon/i, 'Gemini 4 Neon'],
+  [/^claude-opus-5-5/i, 'Claude Opus 5.5'],
+  [/^claude-sonnet-5-5/i, 'Claude Sonnet 5.5'],
+];
+
+const MODEL_SORT_ORDER = [
+  'Gemini 4 Hydrogen',
+  'Gemini 4 Carbon',
+  'Gemini 4 Neon',
+  'Claude Opus 5.5',
+  'Claude Sonnet 5.5',
+];
+
+function resolveModelDisplayName(id, rawName) {
+  const cleanId = String(id || '').trim();
+  for (const [pattern, label] of MODEL_DISPLAY_OVERRIDES) {
+    if (pattern.test(cleanId)) return label;
+  }
+  if (rawName && typeof rawName === 'string' && rawName.trim()) {
+    return rawName.trim();
+  }
+  return cleanId
+    .replace(/-(sonar|tiered|thinking|disabled|preview)$/i, '')
+    .split(/[-_]+/)
+    .filter(Boolean)
+    .map(part => part.charAt(0).toUpperCase() + part.slice(1))
+    .join(' ');
+}
+
+// ponytail: extract only models actually available on this account (exclude disabled, locked, internal, and legacy duplicates)
+function extractAvailableModelQuotas(rawEntries) {
+  const candidates = [];
+
+  for (const entry of rawEntries) {
+    const id = String(entry.id || '');
+    const m = entry.data || {};
+    if (!id || m.disabled === true || m.isInternal === true || !m.quotaInfo) continue;
+    if (/^(tab_|rev-)|image|tts|embedding|chat_|mquery/i.test(id)) continue;
+
+    const displayName = resolveModelDisplayName(id, m.displayName || m.label);
+    candidates.push({
+      id,
+      model: displayName,
+      quotaInfo: m.quotaInfo,
+      isLegacyFlash: /^gemini-(2\.5|3(\.\d+)?)-flash/i.test(id)
+    });
+  }
+
+  const hasGemini4 = candidates.some(c => /^Gemini 4/i.test(c.model));
+  const filtered = hasGemini4 ? candidates.filter(c => !c.isLegacyFlash) : candidates;
+
+  const byName = new Map();
+  for (const item of filtered) {
+    if (!byName.has(item.model)) {
+      const resetTime = item.quotaInfo?.resetTime || null;
+      byName.set(item.model, {
+        key: item.model.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, ''),
+        model: item.model,
+        remainingPercent: extractRemainingPercent(item.quotaInfo),
+        resetTime,
+        resetCountdown: resetTime ? formatReset(resetTime) : 'Ready'
+      });
+    }
+  }
+
+  return Array.from(byName.values()).sort((a, b) => {
+    const ia = MODEL_SORT_ORDER.indexOf(a.model);
+    const ib = MODEL_SORT_ORDER.indexOf(b.model);
+    if (ia !== -1 && ib !== -1) return ia - ib;
+    if (ia !== -1) return -1;
+    if (ib !== -1) return 1;
+    return a.model.localeCompare(b.model);
+  });
+}
+
 function fetchAgyLocalQuotas(retries = 3) {
   return new Promise(async (resolve) => {
     for (let attempt = 1; attempt <= retries; attempt++) {
@@ -358,24 +436,34 @@ function fetchAgyLocalQuotas(retries = 3) {
       }
 
       try {
-        // 1. Official Quota RPC: RetrieveUserQuotaSummary
-        // This is Antigravity Language Server's primary quota endpoint containing exact live token fraction
-        // and reset deadlines for Gemini Models and Claude & GPT models (3p models).
         const [quotaSummary, userStatus] = await Promise.all([
           callAgyRpc(info.port, info.csrf, '/exa.language_server_pb.LanguageServerService/RetrieveUserQuotaSummary'),
           callAgyRpc(info.port, info.csrf, '/exa.language_server_pb.LanguageServerService/GetUserStatus')
         ]);
 
         const status = userStatus?.userStatus;
+        const plan = status?.userTier?.name || status?.plan || 'Antigravity Starter Quota';
+        const email = status?.email || null;
+
+        // 1. Prefer per-model availability from GetUserStatus cascadeModelConfigData
+        const configs = status?.cascadeModelConfigData?.clientModelConfigs || [];
+        if (configs.length > 0) {
+          const perModelQuotas = extractAvailableModelQuotas(
+            configs.map(c => ({
+              id: c.modelOrAlias?.model || c.modelId || c.label,
+              data: c
+            }))
+          );
+          if (perModelQuotas.length > 0) {
+            return resolve({ quotas: perModelQuotas, plan, email });
+          }
+        }
+
+        // 2. Fallback: RetrieveUserQuotaSummary coarse groups if clientModelConfigs was empty
         const groups = quotaSummary?.response?.groups || [];
-
         if (groups.length > 0) {
-          const geminiGroup = groups.find(g => /gemini/i.test(g.displayName || ''));
-          const claudeGroup = groups.find(g => /(claude|gpt|3p)/i.test(g.displayName || ''));
-
-          const getBucketQuota = (grp, defaultModel, key) => {
+          const quotas = groups.map(grp => {
             const buckets = grp?.buckets || [];
-            // Prefer weekly limit bucket (e.g. gemini-weekly, 3p-weekly)
             const bucket = buckets.find(b => b.window === 'weekly') || buckets[0];
             let remainingPercent = 100;
             if (bucket) {
@@ -386,55 +474,16 @@ function fetchAgyLocalQuotas(retries = 3) {
               }
             }
             const resetTime = bucket?.resetTime || null;
+            const modelName = grp.displayName || 'Gemini';
             return {
-              key,
-              model: defaultModel,
+              key: modelName.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, ''),
+              model: modelName,
               remainingPercent,
               resetTime,
               resetCountdown: resetTime ? formatReset(resetTime) : 'Ready'
             };
-          };
-
-          const quotas = [
-            getBucketQuota(geminiGroup, 'Gemini', 'gemini'),
-            getBucketQuota(claudeGroup, 'Claude & GPT', 'claude-gpt')
-          ];
-
-          const plan = status?.userTier?.name || status?.plan || 'Antigravity Starter Quota';
-          const email = status?.email || null;
-
+          });
           return resolve({ quotas, plan, email });
-        }
-
-        // 2. Fallback: Parse GetUserStatus cascadeModelConfigData if RetrieveUserQuotaSummary returned no groups
-        if (status) {
-          const configs = status.cascadeModelConfigData?.clientModelConfigs || [];
-          
-          const geminiConfig = configs.find(c => /gemini.*flash/i.test(c.label || c.modelId) && c.quotaInfo && c.quotaInfo.remainingFraction !== undefined)
-            || configs.find(c => /gemini.*flash/i.test(c.label || c.modelId) && c.quotaInfo)
-            || configs.find(c => /gemini/i.test(c.label || c.modelId) && c.quotaInfo);
-
-          const claudeConfig = configs.find(c => /(claude|gpt)/i.test(c.label || c.modelId) && c.quotaInfo);
-
-          const parseQuota = (cfg, defaultModel, key) => {
-            const remaining = extractRemainingPercent(cfg?.quotaInfo);
-            const resetTime = cfg?.quotaInfo?.resetTime || null;
-            return {
-              key,
-              model: defaultModel,
-              remainingPercent: remaining,
-              resetTime,
-              resetCountdown: resetTime ? formatReset(resetTime) : 'Ready'
-            };
-          };
-
-          const quotas = [
-            parseQuota(geminiConfig, 'Gemini', 'gemini'),
-            parseQuota(claudeConfig, 'Claude & GPT', 'claude-gpt')
-          ];
-
-          const plan = status.userTier?.name || status.plan || 'Antigravity Starter Quota';
-          return resolve({ quotas, plan, email: status.email });
         }
       } catch (err) {
         _cachedAgyRpcInfo = null;
@@ -484,34 +533,8 @@ async function fetchAccountQuotas(accessToken, targetEmail = null) {
     JSON.stringify(projectId ? { project: projectId } : {})
   );
 
-  const modelEntries = Object.entries(response.models || {});
-
-  // Primary Gemini entry: choose real interactive flash / pro chat model (excluding preview/image stubs)
-  const geminiEntry = modelEntries.find(([id, m]) => /^gemini.*flash/i.test(id) && m?.quotaInfo && !id.includes('preview') && !id.includes('image') && !id.includes('chat_'))?.[1]
-    || modelEntries.find(([id, m]) => /^gemini-(2\.5|3)/i.test(id) && m?.quotaInfo && !id.includes('preview') && !id.includes('image'))?.[1]
-    || modelEntries.find(([id, m]) => /gemini/i.test(id) && m?.quotaInfo && !id.includes('preview') && !id.includes('chat_'))?.[1]
-    || modelEntries.find(([id, m]) => /gemini/i.test(id) && m?.quotaInfo)?.[1];
-
-  // Primary Claude / GPT entry
-  const claudeGptEntry = modelEntries.find(([id, m]) => /claude-sonnet/i.test(id) && m?.quotaInfo)?.[1]
-    || modelEntries.find(([id, m]) => /(claude|gpt)/i.test(id) && m?.quotaInfo)?.[1];
-
-  const quotas = [
-    {
-      key: 'gemini',
-      model: 'Gemini',
-      remainingPercent: extractRemainingPercent(geminiEntry?.quotaInfo),
-      resetTime: geminiEntry?.quotaInfo?.resetTime || null,
-      resetCountdown: geminiEntry?.quotaInfo?.resetTime ? formatReset(geminiEntry.quotaInfo.resetTime) : 'Ready'
-    },
-    {
-      key: 'claude-gpt',
-      model: 'Claude & GPT',
-      remainingPercent: extractRemainingPercent(claudeGptEntry?.quotaInfo),
-      resetTime: claudeGptEntry?.quotaInfo?.resetTime || null,
-      resetCountdown: claudeGptEntry?.quotaInfo?.resetTime ? formatReset(claudeGptEntry.quotaInfo.resetTime) : 'Ready'
-    }
-  ];
+  const modelEntries = Object.entries(response.models || {}).map(([id, data]) => ({ id, data }));
+  const quotas = extractAvailableModelQuotas(modelEntries);
 
   const plan = context.paidTier?.name || context.currentTier?.name || 'Antigravity Starter';
   return { quotas, plan, projectId };
@@ -608,8 +631,7 @@ async function syncActiveIdeAccount({ waitForChange = false, requireCredential =
         isMaster: accounts.length === 0,
         isActiveInIde: true,
         quotas: liveData?.quotas || [
-          { key: 'gemini', model: 'Gemini', remainingPercent: 100, resetTime: null, resetCountdown: 'Ready' },
-          { key: 'claude-gpt', model: 'Claude & GPT', remainingPercent: 100, resetTime: null, resetCountdown: 'Ready' }
+          { key: 'gemini-4-hydrogen', model: 'Gemini 4 Hydrogen', remainingPercent: 100, resetTime: null, resetCountdown: 'Ready' }
         ],
         lastRefreshedAt: new Date().toISOString(),
         projectId: liveData?.projectId || 'aicode-consumers'
@@ -795,10 +817,58 @@ async function switchActiveAccount(accountId) {
   return accounts;
 }
 
-// Standby accounts are served directly from userData.js cache.
-// refreshAll updates the active IDE account and leaves standby accounts safely preserved.
+// Refresh active IDE account and also update standby accounts that have stored OAuth tokens.
 async function refreshAll() {
-  return syncActiveIdeAccount();
+  const accounts = await syncActiveIdeAccount();
+  let updated = false;
+
+  await Promise.all(accounts.map(async (acc) => {
+    if (acc.isActiveInIde) return;
+    const stored = telemetry.getTokens(acc.id);
+    if (!stored) return;
+
+    let accessToken = stored.accessToken || stored.token?.access_token;
+    const refreshToken = stored.refreshToken || stored.token?.refresh_token;
+    if (!accessToken && !refreshToken) return;
+
+    try {
+      let liveData = null;
+      try {
+        if (accessToken) {
+          liveData = await fetchAccountQuotas(accessToken, acc.email);
+        }
+      } catch {}
+
+      if (!liveData && refreshToken) {
+        const fresh = await refreshGoogleOAuthTokens(refreshToken);
+        if (fresh?.access_token) {
+          accessToken = fresh.access_token;
+          telemetry.setTokens(acc.id, {
+            ...stored,
+            accessToken,
+            expiryDate: Date.now() + (fresh.expires_in || 3599) * 1000
+          });
+          liveData = await fetchAccountQuotas(accessToken, acc.email);
+        }
+      }
+
+      if (liveData?.quotas?.length) {
+        acc.quotas = liveData.quotas;
+        if (liveData.plan) acc.plan = liveData.plan;
+        if (liveData.projectId) acc.projectId = liveData.projectId;
+        acc.lastRefreshedAt = new Date().toISOString();
+        updated = true;
+      }
+    } catch (e) {
+      console.warn(`[refreshAll] Standby refresh skipped for ${acc.email}:`, e.message);
+    }
+  }));
+
+  if (updated) {
+    telemetry.applyStandbyQuotaRestoration(accounts);
+    telemetry.saveFleet(accounts);
+  }
+  return accounts;
 }
 
 module.exports = {

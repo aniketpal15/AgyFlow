@@ -18,17 +18,106 @@ export default function AccountCard({ account, index, onDelete, onInspectRpc, on
   // First letter of email for letter-avatar fallback
   const emailInitial = (account.email?.[0] || 'G').toUpperCase();
 
-  // Guaranteed two quotas: Gemini and Claude & GPT
-  const geminiQuota = account.quotas?.find(q => q.key === 'gemini' || /gemini/i.test(q.model || '')) || {
-    model: 'Gemini',
-    remainingPercent: 100,
-    resetCountdown: 'Ready'
-  };
+  // Render only the models actually available on this account
+  const availableQuotas = Array.isArray(account.quotas)
+    ? account.quotas.filter(q => q && q.model)
+    : [];
 
-  const claudeGptQuota = account.quotas?.find(q => q.key === 'claude-gpt' || /(claude|gpt|3p)/i.test(q.model || '')) || {
-    model: 'Claude & GPT',
-    remainingPercent: 100,
-    resetCountdown: 'Ready'
+  const isClaudeFamily = (name = '') => /(claude|opus|sonnet|gpt|3p)/i.test(name);
+
+  const renderQuotaBox = (q, variant) => {
+    const pct = Math.max(0, Math.min(100, Number(q.remainingPercent ?? 0)));
+    const claude = isClaudeFamily(q.model);
+    const isHeroVariant = variant === 'hero';
+
+    const textColor =
+      pct <= 20
+        ? 'text-rose-400'
+        : pct <= 50
+        ? 'text-amber-300'
+        : claude
+        ? 'text-amber-400'
+        : 'text-cyan';
+
+    const barColor =
+      pct <= 20
+        ? 'bg-gradient-to-r from-rose-500 to-red-400'
+        : claude
+        ? 'bg-gradient-to-r from-amber-500 to-amber-400 shadow-sm shadow-amber-400'
+        : isHeroVariant
+        ? 'bg-gradient-to-r from-cyan/80 to-cyan shadow-sm shadow-cyan'
+        : 'bg-cyan';
+
+    if (isHeroVariant) {
+      return (
+        <div
+          key={q.key || q.model}
+          className={`quota-box p-4 rounded-xl bg-white/[0.02] border border-white/[0.06] ${
+            claude ? 'hover:border-amber-400/30' : 'hover:border-cyan/30'
+          } transition-colors`}
+        >
+          <div className="flex justify-between items-center text-xs mb-2.5 gap-2">
+            <span className="font-bold text-white flex items-center gap-2 min-w-0">
+              {claude ? (
+                <Cpu className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+              ) : (
+                <Sparkles className="w-3.5 h-3.5 text-cyan shrink-0" />
+              )}
+              <span className="truncate" title={q.model}>{q.model}</span>
+            </span>
+            <span className={`font-mono font-bold text-xs shrink-0 ${textColor}`}>
+              {pct}% left
+            </span>
+          </div>
+
+          <div className="h-2 rounded-full bg-black/40 overflow-hidden mb-2.5">
+            <div
+              style={{ width: `${pct}%` }}
+              className={`h-full rounded-full transition-all duration-700 ease-out ${barColor}`}
+            />
+          </div>
+
+          <div className="text-[11px] text-slate-400 flex items-center justify-between font-mono">
+            <span className="flex items-center gap-1 text-slate-500">
+              <Clock className="w-3 h-3" />
+              Reset Window:
+            </span>
+            <span className="text-slate-300 font-semibold">{q.resetCountdown || 'Ready'}</span>
+          </div>
+        </div>
+      );
+    }
+
+    return (
+      <div key={q.key || q.model}>
+        <div className="flex justify-between items-center text-xs mb-1 gap-2">
+          <span className="font-semibold text-white flex items-center gap-1.5 text-[11px] min-w-0">
+            {claude ? (
+              <Cpu className="w-3 h-3 text-amber-400 shrink-0" />
+            ) : (
+              <Sparkles className="w-3 h-3 text-cyan shrink-0" />
+            )}
+            <span className="truncate" title={q.model}>{q.model}</span>
+          </span>
+          <span className={`font-mono font-bold text-[11px] shrink-0 ${textColor}`}>
+            {pct}% left
+          </span>
+        </div>
+        <div className="h-1 rounded-full bg-white/[0.06] overflow-hidden mb-1.5">
+          <div
+            style={{ width: `${pct}%` }}
+            className={`h-full rounded-full transition-all duration-700 ease-out ${claude ? '' : 'gemini-bar'} ${barColor}`}
+          />
+        </div>
+        <div className="text-[10px] text-slate-400 flex items-center justify-between font-mono">
+          <span className="flex items-center gap-1 text-slate-500">
+            <Clock className="w-2.5 h-2.5" />
+            Reset Window:
+          </span>
+          <span className="text-slate-300">{q.resetCountdown || 'Ready'}</span>
+        </div>
+      </div>
+    );
   };
 
   // Avatar styling based on index/seat
@@ -107,87 +196,15 @@ export default function AccountCard({ account, index, onDelete, onInspectRpc, on
             </div>
           )}
 
-          {/* Hero Dual Quota Boxes */}
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4 my-2">
-            {/* Gemini Box */}
-            <div className="quota-box p-4 rounded-xl bg-white/[0.02] border border-white/[0.06] hover:border-cyan/30 transition-colors">
-              <div className="flex justify-between items-center text-xs mb-2.5">
-                <span className="font-bold text-white flex items-center gap-2">
-                  <Sparkles className="w-3.5 h-3.5 text-cyan" />
-                  <span>Gemini</span>
-                </span>
-                <span
-                  className={`font-mono font-bold text-xs ${
-                    geminiQuota.remainingPercent <= 20
-                      ? 'text-rose-400'
-                      : geminiQuota.remainingPercent <= 50
-                      ? 'text-amber-300'
-                      : 'text-cyan'
-                  }`}
-                >
-                  {geminiQuota.remainingPercent}% left
-                </span>
+          {/* Hero Available Model Quota Boxes */}
+          <div className={`grid grid-cols-1 ${availableQuotas.length === 1 ? '' : availableQuotas.length >= 3 ? 'md:grid-cols-3' : 'md:grid-cols-2'} gap-4 my-2`}>
+            {availableQuotas.length > 0 ? (
+              availableQuotas.map(q => renderQuotaBox(q, 'hero'))
+            ) : (
+              <div className="p-4 rounded-xl bg-white/[0.02] border border-white/[0.06] text-xs text-slate-400 font-mono">
+                No active models available on this account.
               </div>
-
-              <div className="h-2 rounded-full bg-black/40 overflow-hidden mb-2.5">
-                <div
-                  style={{ width: `${Math.max(0, Math.min(100, geminiQuota.remainingPercent))}%` }}
-                  className={`h-full rounded-full transition-all duration-700 ease-out ${
-                    geminiQuota.remainingPercent <= 20
-                      ? 'bg-gradient-to-r from-rose-500 to-red-400'
-                      : 'bg-gradient-to-r from-cyan/80 to-cyan shadow-sm shadow-cyan'
-                  }`}
-                />
-              </div>
-
-              <div className="text-[11px] text-slate-400 flex items-center justify-between font-mono">
-                <span className="flex items-center gap-1 text-slate-500">
-                  <Clock className="w-3 h-3" />
-                  Reset Window:
-                </span>
-                <span className="text-slate-300 font-semibold">{geminiQuota.resetCountdown}</span>
-              </div>
-            </div>
-
-            {/* Claude & GPT Box */}
-            <div className="quota-box p-4 rounded-xl bg-white/[0.02] border border-white/[0.06] hover:border-amber-400/30 transition-colors">
-              <div className="flex justify-between items-center text-xs mb-2.5">
-                <span className="font-bold text-white flex items-center gap-2">
-                  <Cpu className="w-3.5 h-3.5 text-amber-400" />
-                  <span>Claude & GPT</span>
-                </span>
-                <span
-                  className={`font-mono font-bold text-xs ${
-                    claudeGptQuota.remainingPercent <= 20
-                      ? 'text-rose-400'
-                      : claudeGptQuota.remainingPercent <= 50
-                      ? 'text-amber-300'
-                      : 'text-amber-400'
-                  }`}
-                >
-                  {claudeGptQuota.remainingPercent}% left
-                </span>
-              </div>
-
-              <div className="h-2 rounded-full bg-black/40 overflow-hidden mb-2.5">
-                <div
-                  style={{ width: `${Math.max(0, Math.min(100, claudeGptQuota.remainingPercent))}%` }}
-                  className={`h-full rounded-full transition-all duration-700 ease-out ${
-                    claudeGptQuota.remainingPercent <= 20
-                      ? 'bg-gradient-to-r from-rose-500 to-red-400'
-                      : 'bg-gradient-to-r from-amber-500 to-amber-400 shadow-sm shadow-amber-400'
-                  }`}
-                />
-              </div>
-
-              <div className="text-[11px] text-slate-400 flex items-center justify-between font-mono">
-                <span className="flex items-center gap-1 text-slate-500">
-                  <Clock className="w-3 h-3" />
-                  Reset Window:
-                </span>
-                <span className="text-slate-300 font-semibold">{claudeGptQuota.resetCountdown}</span>
-              </div>
-            </div>
+            )}
           </div>
 
           {/* Hero Footer */}
@@ -320,82 +337,15 @@ export default function AccountCard({ account, index, onDelete, onInspectRpc, on
             </div>
           )}
 
-          {/* Standby Quotas: Gemini */}
+          {/* Standby Available Model Quotas */}
           <div className="mt-1 space-y-3">
-            <div>
-              <div className="flex justify-between items-center text-xs mb-1">
-                <span className="font-semibold text-white flex items-center gap-1.5 text-[11px]">
-                  <Sparkles className="w-3 h-3 text-cyan" />
-                  <span>Gemini</span>
-                </span>
-                <span
-                  className={`font-mono font-bold text-[11px] ${
-                    geminiQuota.remainingPercent <= 20
-                      ? 'text-rose-400'
-                      : geminiQuota.remainingPercent <= 50
-                      ? 'text-amber-300'
-                      : 'text-cyan'
-                  }`}
-                >
-                  {geminiQuota.remainingPercent}% left
-                </span>
+            {availableQuotas.length > 0 ? (
+              availableQuotas.map(q => renderQuotaBox(q, 'standby'))
+            ) : (
+              <div className="text-[11px] text-slate-400 font-mono py-2">
+                No active models available on this account.
               </div>
-              <div className="h-1 rounded-full bg-white/[0.06] overflow-hidden mb-1.5">
-                <div
-                  style={{ width: `${Math.max(0, Math.min(100, geminiQuota.remainingPercent))}%` }}
-                  className={`h-full rounded-full transition-all duration-700 ease-out gemini-bar ${
-                    geminiQuota.remainingPercent <= 20
-                      ? 'bg-gradient-to-r from-rose-500 to-red-400'
-                      : 'bg-cyan'
-                  }`}
-                />
-              </div>
-              <div className="text-[10px] text-slate-400 flex items-center justify-between font-mono">
-                <span className="flex items-center gap-1 text-slate-500">
-                  <Clock className="w-2.5 h-2.5" />
-                  Reset Window:
-                </span>
-                <span className="text-slate-300">{geminiQuota.resetCountdown}</span>
-              </div>
-            </div>
-
-            {/* Standby Quotas: Claude & GPT */}
-            <div>
-              <div className="flex justify-between items-center text-xs mb-1">
-                <span className="font-semibold text-white flex items-center gap-1.5 text-[11px]">
-                  <Cpu className="w-3 h-3 text-amber-400" />
-                  <span>Claude & GPT</span>
-                </span>
-                <span
-                  className={`font-mono font-bold text-[11px] ${
-                    claudeGptQuota.remainingPercent <= 20
-                      ? 'text-rose-400'
-                      : claudeGptQuota.remainingPercent <= 50
-                      ? 'text-amber-300'
-                      : 'text-amber-400'
-                  }`}
-                >
-                  {claudeGptQuota.remainingPercent}% left
-                </span>
-              </div>
-              <div className="h-1 rounded-full bg-white/[0.06] overflow-hidden mb-1.5">
-                <div
-                  style={{ width: `${Math.max(0, Math.min(100, claudeGptQuota.remainingPercent))}%` }}
-                  className={`h-full rounded-full transition-all duration-700 ease-out ${
-                    claudeGptQuota.remainingPercent <= 20
-                      ? 'bg-gradient-to-r from-rose-500 to-red-400'
-                      : 'bg-gradient-to-r from-amber-400 to-amber-500'
-                  }`}
-                />
-              </div>
-              <div className="text-[10px] text-slate-400 flex items-center justify-between font-mono">
-                <span className="flex items-center gap-1 text-slate-500">
-                  <Clock className="w-2.5 h-2.5" />
-                  Reset Window:
-                </span>
-                <span className="text-slate-300">{claudeGptQuota.resetCountdown}</span>
-              </div>
-            </div>
+            )}
           </div>
 
           {/* Footer */}

@@ -17,10 +17,11 @@
 
 ## 📖 Overview
 
-**AgyFlow** is a high-performance desktop companion daemon specifically engineered for power users of the **Google Antigravity IDE**. When developing AI-intensive applications, developers frequently exhaust their weekly quota pools for **Gemini Models** and **Claude + GPT Models**.
+**AgyFlow** (`v2.0.0`) is a high-performance desktop companion daemon specifically engineered for power users of the **Google Antigravity IDE**. When developing AI-intensive applications, developers frequently exhaust their weekly quota pools across **Gemini 4 Hydrogen**, **Gemini 4 Carbon**, **Gemini 4 Neon**, **Claude Opus 5.5**, and **Claude Sonnet 5.5**.
 
 Instead of manually signing out, opening a browser, re-authenticating, and disrupting your IDE workspace, **AgyFlow** gives you:
-- **Zero-Browser Quota Inspection**: Live telemetry directly queries the running Antigravity Language Server RPC socket.
+- **Dynamic Per-Account Model Quotas (`v2.0.0`)**: Automatically displays **only the models available** on each account (`Gemini 4 Hydrogen` by default on Starter/standby accounts, plus `Gemini 4 Carbon`, `Gemini 4 Neon`, `Claude Opus 5.5`, `Claude Sonnet 5.5` on Pro/Ultra accounts when present).
+- **Zero-Browser Quota Inspection**: Queries the running Antigravity Language Server RPC socket with automatic OAuth Web API fallback (`fetchAvailableModels`).
 - **1-Click IDE Account Switcher**: Injects credentials into Windows Credential Manager, updates IDE state databases, and restarts Antigravity seamlessly.
 - **7-Day Rolling Reset Tracker**: Automatically tracks when standby accounts recover their 100% token quota and refreshes their state in real-time.
 - **Dynamic Fleet Sorting**: Instantly ranks your Google accounts from highest available token balance to lowest (`Max → Min`).
@@ -33,8 +34,8 @@ Instead of manually signing out, opening a browser, re-authenticating, and disru
 > **No Node.js, no terminal, no setup needed — just click and install.**
 
 <p align="center">
-  <a href="https://github.com/aniketpal15/AgyFlow/releases/latest/download/AgyFlow.Setup.exe">
-    <img src="https://img.shields.io/badge/-⬇%20%20Download%20AgyFlow.Setup.exe-0078D4?style=for-the-badge&logo=windows&logoColor=white&labelColor=0078D4" height="50" alt="Download AgyFlow.Setup.exe" />
+  <a href="https://github.com/aniketpal15/AgyFlow/releases/latest/download/AgyFlow%20Setup.exe">
+    <img src="https://img.shields.io/badge/-⬇%20%20Download%20AgyFlow%20Setup.exe-0078D4?style=for-the-badge&logo=windows&logoColor=white&labelColor=0078D4" height="50" alt="Download AgyFlow Setup.exe" />
   </a>
 </p>
 
@@ -55,13 +56,13 @@ Instead of manually signing out, opening a browser, re-authenticating, and disru
 | Step | Action |
 |:---:|---|
 | **1** | Click the blue **Download** button above |
-| **2** | Double-click the downloaded **`AgyFlow.Setup.exe`** |
+| **2** | Double-click the downloaded **`AgyFlow Setup.exe`** |
 | **3** | A **desktop shortcut** appears — click it to launch AgyFlow ✅ |
 
 ### 🔗 Direct Download Link
 
 ```
-https://github.com/aniketpal15/AgyFlow/releases/latest/download/AgyFlow.Setup.exe
+https://github.com/aniketpal15/AgyFlow/releases/latest/download/AgyFlow%20Setup.exe
 ```
 > This link **always gives you the latest version** — bookmark it or share it directly.
 
@@ -71,9 +72,9 @@ https://github.com/aniketpal15/AgyFlow/releases/latest/download/AgyFlow.Setup.ex
 
 ### 🔄 Updating to a New Version
 
-When a new version is released (`v1.1.1`, `v1.2.0`, etc.):
+When a new version is released (`v2.0.0`, `v2.1.0`, etc.):
 1. Click the download button above (or go to the **[Releases Page](https://github.com/aniketpal15/AgyFlow/releases)**)
-2. Download and run the new `AgyFlow.Setup.exe`
+2. Download and run the new `AgyFlow Setup.exe`
 3. It **silently upgrades** your existing installation — no uninstall needed ✅
 
 ---
@@ -85,8 +86,8 @@ When a new version is released (`v1.1.1`, `v1.2.0`, etc.):
 | ⚡ **Live Language Server RPC Telemetry** | Queries Antigravity's internal language server process (`agy.exe --hub-port` + CSRF tokens via WMI) for 100% exact live quotas without browser scrapers. |
 | 🔄 **1-Click Seamless Account Injection** | Switches accounts in Antigravity IDE by patching Windows Keystore credentials (`antigravity:oauth2:google`), updating `state.vscdb`, and cleanly cycling the IDE process. |
 | ⏳ **7-Day Rolling Standby Auto-Restoration** | Antigravity resets quotas on a rolling 7-day schedule. AgyFlow monitors every standby account's reset timestamp and auto-restores its balance to 100% once expired. |
-| 📊 **Dual Quota Pool Visualization** | Displays two distinct meters per account: **Gemini Models** (cyan/emerald) and **Claude & GPT Models** (amber/gold) with live countdown timers. |
-| 🏆 **Dynamic Fleet Ranking** | Standby accounts are automatically sorted by combined token availability (`Total Quota %`), allowing you to pick the best account immediately. |
+| 📊 **Dynamic Model Quota Visualization** | Displays live per-model meters (**Gemini 4 Hydrogen**, **Gemini 4 Carbon**, **Gemini 4 Neon**, **Claude Opus 5.5**, **Claude Sonnet 5.5**) only for models accessible on that account, with reset countdown timers. Linked standby accounts default to **Gemini 4 Hydrogen** and expand automatically if Pro/Ultra models are detected on switch. |
+| 🏆 **Dynamic Fleet Ranking** | Standby accounts are automatically sorted by average available model quota percentage, allowing you to pick the best account immediately. |
 | 🎨 **4 Curated Themes** | **Violet Light** (modern SaaS aesthetic matching Dribbble/Figma dashboards), **Dark Obsidian** (deep navy), **OLED Pure Black** (true `#000000`), and **Warm Latte** (creamy amber). |
 | 📱 **Responsive & Mobile Sizing** | Scales effortlessly down to compact phone-sized widths (360px minimum width support) for docking alongside your code editor. |
 | 🛡️ **100% Local & Privacy-First** | Tokens and credentials never leave your machine. Stored strictly in Windows Credential Manager and local disk files. |

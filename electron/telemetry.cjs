@@ -29,6 +29,26 @@ function isGhost(acc) {
   return false;
 }
 
+const LEGACY_QUOTA_NAMES = new Set(['Gemini', 'Claude & GPT']);
+
+function normalizeLegacyQuotas(acc) {
+  if (!acc || typeof acc !== 'object') return false;
+  const quotas = Array.isArray(acc.quotas) ? acc.quotas : [];
+  const getLabel = (q) => q?.name || q?.model || q?.displayName || q?.modelName || '';
+  const isLegacyOnly = quotas.length === 0 || quotas.every(q => LEGACY_QUOTA_NAMES.has(getLabel(q)));
+  if (!isLegacyOnly) return false;
+
+  // ponytail: migrate legacy Gemini / Claude & GPT placeholders to default Gemini 4 Hydrogen
+  const legacyGemini = quotas.find(q => getLabel(q) === 'Gemini');
+  acc.quotas = [{
+    name: 'Gemini 4 Hydrogen',
+    remainingPercent: typeof legacyGemini?.remainingPercent === 'number' ? legacyGemini.remainingPercent : 100,
+    resetTime: legacyGemini?.resetTime ?? null,
+    resetCountdown: legacyGemini?.resetCountdown || 'Ready',
+  }];
+  return true;
+}
+
 function normalizeFleet(raw) {
   let list = [];
   if (Array.isArray(raw)) list = raw;
@@ -70,6 +90,7 @@ function applyStandbyQuotaRestoration(fleet) {
   let changed = false;
 
   for (const acc of fleet) {
+    if (normalizeLegacyQuotas(acc)) changed = true;
     if (acc.isActiveInIde) continue;
     if (!Array.isArray(acc.quotas)) continue;
 
@@ -155,6 +176,9 @@ function loadFleet() {
 
 function saveFleet(accounts) {
   const cleanFleet = normalizeFleet(accounts);
+  for (const acc of cleanFleet) {
+    normalizeLegacyQuotas(acc);
+  }
 
   // 1. Write formatted JS database file to userData.js in project root
   try {

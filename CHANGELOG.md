@@ -4,6 +4,16 @@ All notable releases of AgyFlow are documented here.
 
 ---
 
+## [v2.0.0] - 2026-12-05
+
+### Added & Changed
+- **Dynamic Per-Account Model Quotas**: Replaced fixed `Gemini` and `Claude & GPT` buckets with live per-model quota rows showing only the models actually available on each account (e.g., `Gemini 4 Hydrogen`, `Gemini 4 Carbon`, `Gemini 4 Neon`, `Claude Opus 5.5`, `Claude Sonnet 5.5`). Plan-locked/disabled models are automatically hidden.
+- **Standby Default & Switch-Time Discovery**: Linked standby accounts default to `Gemini 4 Hydrogen` (migrating legacy `Gemini` / `Claude & GPT` entries automatically) and dynamically expand to show all available models when switched to or refreshed with live tokens.
+- **OAuth Web API & Model Normalization**: Added `MODEL_DISPLAY_OVERRIDES`, `MODEL_SORT_ORDER`, `resolveModelDisplayName()`, and `extractAvailableModelQuotas()` in `electron/oauth.cjs` so active and standby refreshes stay accurate even when local RPC lacks a CSRF token.
+- **UI & Installer Updates**: Bumped app version to `v2.0.0` across header, splash loader, and RPC diagnostics; updated `AccountGrid.jsx` ranking to average across available models; standardized Windows installer filename to `AgyFlow Setup.exe`.
+
+---
+
 ## [v1.1.2] - 2026-11-24
 
 ### Fixed
